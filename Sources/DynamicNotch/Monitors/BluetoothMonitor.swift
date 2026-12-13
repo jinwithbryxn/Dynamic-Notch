@@ -32,21 +32,17 @@ final class BluetoothMonitor: NSObject {
         }
     }
 
-    /// 같은 연결에서 거듭 오는 '연결됨' 신호를 한 번으로 줄인다.
-    /// macOS는 기기가 한 번 붙을 때 프로필(소리·통화·제어 등)마다 신호를 보내, 앱에는 몇 밀리초~2초 안에 3~5번 온다.
-    struct ConnectDeduper {
-        /// 끊김 신호 없이 이 시간 안에 다시 오면 같은 연결로 본다 (끊김 신호를 놓쳐도 이 시간이 지나면 다시 알린다)
-        static let window: TimeInterval = 60
-        private var firstSeen: [String: Date] = [:]
+    /// 연결된 것으로 아는 기기 (주소). '연결됨' 신호는 이 목록에 없는 기기일 때만 새 연결로 본다.
+    /// macOS는 기기가 한 번 붙을 때 프로필(소리·통화·제어 등)마다 신호를 보내 앱에는 몇 밀리초 안에 3~4번 오고,
+    /// 블루투스 서비스가 연결 목록을 다시 알릴 때 이미 붙어 있는 기기의 신호를 몇 시간 뒤에 다시 보내기도 한다.
+    /// 끊김 신호가 와야 목록에서 뺀다. 끊김 신호를 놓치면 다음 연결 카드가 뜨지 않는다(앱을 다시 켜면 풀린다).
+    struct ConnectionTracker {
+        private(set) var connected: Set<String> = []
 
-        /// 새 연결이면 true, 같은 연결에서 다시 온 신호면 false.
-        mutating func isNewConnection(_ address: String, at now: Date) -> Bool {
-            if let t = firstSeen[address], now.timeIntervalSince(t) < Self.window { return false }
-            firstSeen[address] = now
-            return true
-        }
+        /// 새 연결이면 true, 이미 연결된 기기의 신호면 false.
+        mutating func isNewConnection(_ address: String) -> Bool { connected.insert(address).inserted }
 
-        mutating func disconnected(_ address: String) { firstSeen[address] = nil }
+        mutating func disconnected(_ address: String) { connected.remove(address) }
     }
 
     /// 기기 이름·주소는 남기지 않는다.
@@ -54,7 +50,7 @@ final class BluetoothMonitor: NSObject {
 
     private let center: ActivityCenter
     private let settings = AppSettings.shared
-    private var deduper = ConnectDeduper()
+    private var tracker = ConnectionTracker()
     private var connectNotification: IOBluetoothUserNotification?
     private var disconnectNotifications: [String: IOBluetoothUserNotification] = [:]
     private var startedAt = Date()
@@ -152,9 +148,10 @@ final class BluetoothMonitor: NSObject {
         disconnectNotifications[address]?.unregister()
         disconnectNotifications[address] = device.register(forDisconnectNotification: self,
                                                            selector: #selector(deviceDisconnected(_:device:)))
-        // 한 번 붙을 때 여러 번 오는 신호는 처음 것만 본다 (이미 연결된 기기에 '연결됨'이 거듭 뜨지 않게).
-        guard deduper.isNewConnection(Self.normalize(address), at: Date()) else {
-            Self.log.notice("connect signal: repeat for the same connection, ignored")
+        // 이미 연결된 기기의 신호는 무시한다 (한 번 붙을 때 여러 번 오는 신호, 나중에 다시 오는 신호).
+        // 앱을 켤 때 오는 신호도 여기서 목록에 적힌다.
+        guard tracker.isNewConnection(Self.normalize(address)) else {
+            Self.log.notice("connect signal: device already connected, ignored")
             return
         }
         // 앱 시작 시 이미 연결돼 있던 기기에 대한 알림은 건너뛴다.
@@ -172,7 +169,7 @@ final class BluetoothMonitor: NSObject {
         let address = device.addressString ?? ""
         disconnectNotifications[address]?.unregister()
         disconnectNotifications[address] = nil
-        deduper.disconnected(Self.normalize(address))
+        tracker.disconnected(Self.normalize(address))
         Self.log.notice("disconnect signal")
         // 연결 해제 시에는 팝업을 띄우지 않는다.
     }

@@ -22,21 +22,20 @@ enum CoreSelfTest {
         return lines
     }
 
-    /// 블루투스 '연결됨' 신호: 한 번 붙을 때 몇 밀리초~2초 안에 거듭 오는 신호는 처음 것만 새 연결로 보고,
-    /// 끊김 신호 뒤나 1분이 지난 뒤에는 다시 새 연결로 보는지. 기기마다 따로 센다.
+    /// 블루투스 '연결됨' 신호: 이미 연결된 기기의 신호는 몇 밀리초 뒤든 몇 시간 뒤든 무시하고,
+    /// 끊김 신호 뒤에 다시 오면 새 연결로 보는지. 기기마다 따로 센다.
     private static func bluetoothRepeatConnects() -> String {
-        var d = BluetoothMonitor.ConnectDeduper()
-        let t0 = Date()
+        var t = BluetoothMonitor.ConnectionTracker()
         let a = "aa:bb:cc:dd:ee:01", b = "aa:bb:cc:dd:ee:02"
-        var results = [d.isNewConnection(a, at: t0),                   // 첫 신호
-                       d.isNewConnection(a, at: t0 + 0.005),           // 같은 연결 (5 ms 뒤)
-                       d.isNewConnection(a, at: t0 + 1.6),             // 같은 연결 (1.6 s 뒤)
-                       d.isNewConnection(b, at: t0 + 0.01)]            // 다른 기기
-        d.disconnected(a)
-        results.append(d.isNewConnection(a, at: t0 + 2))               // 끊긴 뒤 다시 연결
-        results.append(d.isNewConnection(a, at: t0 + 2 + BluetoothMonitor.ConnectDeduper.window + 1))  // 끊김 신호를 놓친 채 1분 뒤
-        guard results == [true, false, false, true, true, true] else { return "FAIL bluetooth repeat connects: \(results)" }
-        return "PASS bluetooth repeat connects (repeats within a connection ignored; other device, after disconnect and after 60 s shown)"
+        var results = [t.isNewConnection(a),     // 첫 신호
+                       t.isNewConnection(a),     // 같은 연결에서 다시 온 신호
+                       t.isNewConnection(b),     // 다른 기기
+                       t.isNewConnection(a)]     // 연결 목록을 다시 알릴 때 온 신호
+        t.disconnected(a)
+        results.append(t.isNewConnection(a))     // 끊긴 뒤 다시 연결
+        results.append(t.isNewConnection(b))     // 다른 기기는 그대로 연결
+        guard results == [true, false, true, false, true, false] else { return "FAIL bluetooth repeat connects: \(results)" }
+        return "PASS bluetooth repeat connects (signals for a connected device ignored; other device and reconnect after a disconnect shown)"
     }
 
     /// 캡처하면 바로 복사: 파일로 저장된 실제 캡처만 대상이고, 클립보드에는 파일 주소와 PNG가 한 항목으로 들어가는지.
