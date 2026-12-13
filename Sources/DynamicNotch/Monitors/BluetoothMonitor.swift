@@ -3,6 +3,7 @@ import SwiftUI
 import IOBluetooth
 import IOKit
 import CoreBluetooth
+import os
 
 /// 블루투스 액세서리 연결 감지와 배터리 표시 (가이드라인 5.4).
 /// 좌: 기기 아이콘, 우: 배터리. 컴팩트/상세, 백분율/원형/둘 다 옵션.
@@ -31,8 +32,29 @@ final class BluetoothMonitor: NSObject {
         }
     }
 
+    /// 같은 연결에서 거듭 오는 '연결됨' 신호를 한 번으로 줄인다.
+    /// macOS는 기기가 한 번 붙을 때 프로필(소리·통화·제어 등)마다 신호를 보내, 앱에는 몇 밀리초~2초 안에 3~5번 온다.
+    struct ConnectDeduper {
+        /// 끊김 신호 없이 이 시간 안에 다시 오면 같은 연결로 본다 (끊김 신호를 놓쳐도 이 시간이 지나면 다시 알린다)
+        static let window: TimeInterval = 60
+        private var firstSeen: [String: Date] = [:]
+
+        /// 새 연결이면 true, 같은 연결에서 다시 온 신호면 false.
+        mutating func isNewConnection(_ address: String, at now: Date) -> Bool {
+            if let t = firstSeen[address], now.timeIntervalSince(t) < Self.window { return false }
+            firstSeen[address] = now
+            return true
+        }
+
+        mutating func disconnected(_ address: String) { firstSeen[address] = nil }
+    }
+
+    /// 기기 이름·주소는 남기지 않는다.
+    private static let log = Logger(subsystem: "com.dynamicnotch.app", category: "bluetooth")
+
     private let center: ActivityCenter
     private let settings = AppSettings.shared
+    private var deduper = ConnectDeduper()
     private var connectNotification: IOBluetoothUserNotification?
     private var disconnectNotifications: [String: IOBluetoothUserNotification] = [:]
     private var startedAt = Date()
@@ -130,6 +152,11 @@ final class BluetoothMonitor: NSObject {
         disconnectNotifications[address]?.unregister()
         disconnectNotifications[address] = device.register(forDisconnectNotification: self,
                                                            selector: #selector(deviceDisconnected(_:device:)))
+        // 한 번 붙을 때 여러 번 오는 신호는 처음 것만 본다 (이미 연결된 기기에 '연결됨'이 거듭 뜨지 않게).
+        guard deduper.isNewConnection(Self.normalize(address), at: Date()) else {
+            Self.log.notice("connect signal: repeat for the same connection, ignored")
+            return
+        }
         // 앱 시작 시 이미 연결돼 있던 기기에 대한 알림은 건너뛴다.
         guard Date().timeIntervalSince(startedAt) > 3 else { return }
         // 시스템 설정 › 블루투스에 등록된(페어링된) 내 기기만 표시한다.
@@ -137,6 +164,7 @@ final class BluetoothMonitor: NSObject {
         // iPhone·iPad(연속성·핫스팟 등으로 자주 붙었다 떨어짐)는 액세서리가 아니므로 알리지 않는다.
         guard !Self.isPhoneOrTablet(device) else { return }
         guard settings.btEnabled, !isBlocked(device) else { return }
+        Self.log.notice("connect signal: new connection, card shown")
         show(device: device, connected: true)
     }
 
@@ -144,6 +172,8 @@ final class BluetoothMonitor: NSObject {
         let address = device.addressString ?? ""
         disconnectNotifications[address]?.unregister()
         disconnectNotifications[address] = nil
+        deduper.disconnected(Self.normalize(address))
+        Self.log.notice("disconnect signal")
         // 연결 해제 시에는 팝업을 띄우지 않는다.
     }
 

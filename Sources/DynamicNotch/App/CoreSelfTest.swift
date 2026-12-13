@@ -4,7 +4,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-/// `--module-selftest=core`: 여러 기능이 함께 쓰는 부품 검사 (명령 봉투, AppleScript 큐, 전원 목록, 미디어 어댑터, HTTP 받기, 녹화 감지, 에이전트 세션 주소, 스크린샷 파일 판별, 캡처 자동 복사).
+/// `--module-selftest=core`: 여러 기능이 함께 쓰는 부품 검사 (명령 봉투, AppleScript 큐, 전원 목록, 미디어 어댑터, HTTP 받기, 녹화 감지, 에이전트 세션 주소, 스크린샷 파일 판별, 캡처 자동 복사, 블루투스 중복 연결 신호).
 /// 네트워크 확인은 DMN_SELFTEST_NETWORK=1 일 때만.
 enum CoreSelfTest {
     static func run() -> [String] {
@@ -18,7 +18,25 @@ enum CoreSelfTest {
         lines.append(agentSessionLinks())
         lines.append(screenshotMarker())
         lines.append(screenshotAutoCopy())
+        lines.append(bluetoothRepeatConnects())
         return lines
+    }
+
+    /// 블루투스 '연결됨' 신호: 한 번 붙을 때 몇 밀리초~2초 안에 거듭 오는 신호는 처음 것만 새 연결로 보고,
+    /// 끊김 신호 뒤나 1분이 지난 뒤에는 다시 새 연결로 보는지. 기기마다 따로 센다.
+    private static func bluetoothRepeatConnects() -> String {
+        var d = BluetoothMonitor.ConnectDeduper()
+        let t0 = Date()
+        let a = "aa:bb:cc:dd:ee:01", b = "aa:bb:cc:dd:ee:02"
+        var results = [d.isNewConnection(a, at: t0),                   // 첫 신호
+                       d.isNewConnection(a, at: t0 + 0.005),           // 같은 연결 (5 ms 뒤)
+                       d.isNewConnection(a, at: t0 + 1.6),             // 같은 연결 (1.6 s 뒤)
+                       d.isNewConnection(b, at: t0 + 0.01)]            // 다른 기기
+        d.disconnected(a)
+        results.append(d.isNewConnection(a, at: t0 + 2))               // 끊긴 뒤 다시 연결
+        results.append(d.isNewConnection(a, at: t0 + 2 + BluetoothMonitor.ConnectDeduper.window + 1))  // 끊김 신호를 놓친 채 1분 뒤
+        guard results == [true, false, false, true, true, true] else { return "FAIL bluetooth repeat connects: \(results)" }
+        return "PASS bluetooth repeat connects (repeats within a connection ignored; other device, after disconnect and after 60 s shown)"
     }
 
     /// 캡처하면 바로 복사: 파일로 저장된 실제 캡처만 대상이고, 클립보드에는 파일 주소와 PNG가 한 항목으로 들어가는지.
