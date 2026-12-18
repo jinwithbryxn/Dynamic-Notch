@@ -144,9 +144,9 @@ final class HUDMonitor: ObservableObject {
 
     /// 제어 센터 등 키 없이 바뀐 음량도 표시한다. 기본 출력 기기 음량 구독은 OutputRoute 한 곳에서만 한다.
     private func observeAudio() {
-        OutputRoute.shared.onExternalVolumeChange = { [weak self] in
+        OutputRoute.shared.onExternalVolumeChange = { [weak self] change in
             // 방금 키로 바꾼 값은 이미 표시됨, 음악 팝업 음량 바에서 바꾼 값은 HUD를 띄우지 않음
-            guard let self, self.settings.hudVolume,
+            guard let self, change.shouldShow, self.settings.hudVolume,
                   Date().timeIntervalSince(self.lastOwnChange) > 0.4,
                   Date().timeIntervalSince(AudioOutput.lastUIChange) > 0.6 else { return }
             self.showVolume()
@@ -250,6 +250,31 @@ final class HUDMonitor: ObservableObject {
             symbol: symbol, tint: tint, value: v,
             wing: settings.hudStyle == .bar ? 66 : 54
         ))
+    }
+}
+
+/// 키를 누르지 않았는데 바뀐 음량 한 번. 음량 HUD로 보여 줄지 고른다.
+struct ExternalVolumeChange: Equatable {
+    var before: Float?
+    var after: Float?
+    var mutedBefore: Bool
+    var mutedAfter: Bool
+    /// 출력 기기가 블루투스(AirPods 등)인지
+    var bluetooth: Bool
+
+    /// AirPods의 적응형 음량은 주변 소리에 맞춰 몇 초마다 1~2%씩 음량을 바꾼다.
+    /// 사람이 바꾸는 한 칸(음량 키·AirPods 스템·제어 센터)은 보통 6% 안팎이므로 3% 미만은 자동 조절로 본다.
+    static let automaticStep: Float = 0.03
+
+    var shouldShow: Bool {
+        if mutedBefore != mutedAfter { return true }
+        guard let after else { return false }
+        guard let before else { return true }
+        let delta = abs(after - before)
+        // 같은 값이 여러 번 알려 온 것
+        if delta < 0.001 { return false }
+        if bluetooth, delta < Self.automaticStep { return false }
+        return true
     }
 }
 

@@ -144,8 +144,8 @@ final class OutputRoute: ObservableObject {
     @Published private(set) var muted = false
     private var connectWork: DispatchWorkItem?
     private var volumeDevice = AudioDeviceID(0)
-    /// 음량·음소거가 바뀔 때 (HUDMonitor가 음량 HUD를 띄우는 데 사용)
-    var onExternalVolumeChange: (() -> Void)?
+    /// 음량·음소거가 바뀔 때 (HUDMonitor가 음량 HUD를 띄우는 데 사용). 바뀌기 전후 값을 함께 넘긴다.
+    var onExternalVolumeChange: ((ExternalVolumeChange) -> Void)?
     private var volumeListener: AudioObjectPropertyListenerBlock?
     private static let volumeSelectors = [kAudioHardwareServiceDeviceProperty_VirtualMainVolume, kAudioDevicePropertyMute]
 
@@ -182,8 +182,13 @@ final class OutputRoute: ObservableObject {
         }
         volumeDevice = device
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            self?.readVolume()
-            self?.onExternalVolumeChange?()
+            guard let self else { return }
+            let before = (volume: self.volume, muted: self.muted)
+            self.readVolume()
+            self.onExternalVolumeChange?(ExternalVolumeChange(
+                before: before.volume, after: self.volume, mutedBefore: before.muted, mutedAfter: self.muted,
+                bluetooth: [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+                    .contains(AudioOutput.transport(self.volumeDevice))))
         }
         volumeListener = listener
         for selector in Self.volumeSelectors {

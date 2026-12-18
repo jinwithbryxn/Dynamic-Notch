@@ -19,7 +19,25 @@ enum CoreSelfTest {
         lines.append(screenshotMarker())
         lines.append(screenshotAutoCopy())
         lines.append(bluetoothRepeatConnects())
+        lines.append(adaptiveVolumeHidden())
         return lines
+    }
+
+    /// 키를 누르지 않은 음량 변화: AirPods 적응형 음량처럼 블루투스 출력에서 1~2%씩 바뀌는 것과
+    /// 같은 값이 다시 알려 온 것은 숨기고, 사람이 바꾼 한 칸·음소거·맥 스피커의 변화는 보여 주는지.
+    /// 값은 실제 Mac 기록(적응형 음량 0.51→0.52, 0.53→0.51 / 직접 바꾼 0.31→0.37)에서 가져왔다.
+    private static func adaptiveVolumeHidden() -> String {
+        func show(_ a: Float?, _ b: Float?, muted: (Bool, Bool) = (false, false), bt: Bool = true) -> Bool {
+            ExternalVolumeChange(before: a, after: b, mutedBefore: muted.0, mutedAfter: muted.1, bluetooth: bt).shouldShow
+        }
+        let results = [show(0.51, 0.52),                       // 적응형 음량 1%
+                       show(0.53, 0.51),                       // 적응형 음량 -2%
+                       show(0.52, 0.52),                       // 같은 값이 다시 옴
+                       show(0.31, 0.37),                       // 사람이 바꾼 한 칸
+                       show(0.52, 0.52, muted: (false, true)), // 음소거
+                       show(0.51, 0.52, bt: false)]            // 맥 스피커의 작은 변화
+        guard results == [false, false, false, true, true, true] else { return "FAIL adaptive volume hidden: \(results)" }
+        return "PASS adaptive volume hidden (small automatic steps on Bluetooth output hidden; manual steps, mute and built-in changes shown)"
     }
 
     /// 블루투스 '연결됨' 신호: 이미 연결된 기기의 신호는 몇 밀리초 뒤든 몇 시간 뒤든 무시하고,
